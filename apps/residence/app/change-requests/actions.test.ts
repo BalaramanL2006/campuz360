@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { revalidatePath } from 'next/cache';
-import { createClient, getActiveUser, userHasPermission } from '@campuz360/auth/server';
+import { createClient, userHasPermission } from '@campuz360/auth/server';
+import { getActiveResidentUser } from '../../lib/active-user';
 import { decideRoomChangeAction } from './actions';
 
 vi.mock('next/cache', () => ({
@@ -9,8 +10,11 @@ vi.mock('next/cache', () => ({
 
 vi.mock('@campuz360/auth/server', () => ({
   createClient: vi.fn(),
-  getActiveUser: vi.fn(),
   userHasPermission: vi.fn(),
+}));
+
+vi.mock('../../lib/active-user', () => ({
+  getActiveResidentUser: vi.fn(),
 }));
 
 vi.mock('@campuz360/ui', () => ({
@@ -61,7 +65,7 @@ describe('decideRoomChangeAction', () => {
   });
 
   it('blocks unauthenticated or suspended users', async () => {
-    vi.mocked(getActiveUser).mockResolvedValue(null);
+    vi.mocked(getActiveResidentUser).mockResolvedValue(null);
 
     const result = await decideRoomChangeAction(buildForm(REQUEST_ID, 'approve'));
     expect(result).toEqual({ ok: false, title: 'Sign in required' });
@@ -70,7 +74,7 @@ describe('decideRoomChangeAction', () => {
   });
 
   it('blocks non-admin users without calling the database', async () => {
-    vi.mocked(getActiveUser).mockResolvedValue({ id: 'user-1' } as never);
+    vi.mocked(getActiveResidentUser).mockResolvedValue({ id: 'user-1' } as never);
     vi.mocked(userHasPermission).mockResolvedValue(false);
 
     const result = await decideRoomChangeAction(buildForm(REQUEST_ID, 'approve'));
@@ -80,7 +84,7 @@ describe('decideRoomChangeAction', () => {
   });
 
   it('rejects invalid input before querying the database', async () => {
-    vi.mocked(getActiveUser).mockResolvedValue({ id: 'admin-1' } as never);
+    vi.mocked(getActiveResidentUser).mockResolvedValue({ id: 'admin-1' } as never);
     vi.mocked(userHasPermission).mockResolvedValue(true);
 
     const result = await decideRoomChangeAction(buildForm('not-a-uuid', 'approve'));
@@ -89,7 +93,7 @@ describe('decideRoomChangeAction', () => {
   });
 
   it('rejects updating an already decided request', async () => {
-    vi.mocked(getActiveUser).mockResolvedValue({ id: 'admin-1' } as never);
+    vi.mocked(getActiveResidentUser).mockResolvedValue({ id: 'admin-1' } as never);
     vi.mocked(userHasPermission).mockResolvedValue(true);
     const { update } = mockSupabase({ row: { id: REQUEST_ID, status: 'approved' } });
 
@@ -103,7 +107,7 @@ describe('decideRoomChangeAction', () => {
   });
 
   it('approves a pending request by updating status only', async () => {
-    vi.mocked(getActiveUser).mockResolvedValue({ id: 'admin-1' } as never);
+    vi.mocked(getActiveResidentUser).mockResolvedValue({ id: 'admin-1' } as never);
     vi.mocked(userHasPermission).mockResolvedValue(true);
     const { from, update, updateEqId, updateEqStatus } = mockSupabase({
       row: { id: REQUEST_ID, status: 'pending' },
@@ -123,7 +127,7 @@ describe('decideRoomChangeAction', () => {
   });
 
   it('rejects a pending request and returns warning tone', async () => {
-    vi.mocked(getActiveUser).mockResolvedValue({ id: 'admin-1' } as never);
+    vi.mocked(getActiveResidentUser).mockResolvedValue({ id: 'admin-1' } as never);
     vi.mocked(userHasPermission).mockResolvedValue(true);
     const { update } = mockSupabase({
       row: { id: REQUEST_ID, status: 'pending' },
@@ -141,7 +145,7 @@ describe('decideRoomChangeAction', () => {
   });
 
   it('fails safely when update is blocked by RLS or conflict', async () => {
-    vi.mocked(getActiveUser).mockResolvedValue({ id: 'admin-1' } as never);
+    vi.mocked(getActiveResidentUser).mockResolvedValue({ id: 'admin-1' } as never);
     vi.mocked(userHasPermission).mockResolvedValue(true);
     mockSupabase({
       row: { id: REQUEST_ID, status: 'pending' },

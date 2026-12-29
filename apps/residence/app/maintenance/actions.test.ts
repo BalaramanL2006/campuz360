@@ -1,13 +1,16 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { revalidatePath } from 'next/cache';
-import { createClient, getActiveUser } from '@campuz360/auth/server';
+import { createClient } from '@campuz360/auth/server';
 import { reportMaintenanceAction } from '../actions';
+
+const mockGetUser = vi.hoisted(() => vi.fn());
 
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
 
 vi.mock('@campuz360/auth/server', () => ({
   createClient: vi.fn(),
-  getActiveUser: vi.fn(),
+  getUser: mockGetUser,
+  getActiveUser: mockGetUser,
 }));
 
 vi.mock('@campuz360/ui', () => ({
@@ -31,7 +34,7 @@ describe('reportMaintenanceAction', () => {
   });
 
   it('blocks unauthenticated or suspended users before touching Supabase', async () => {
-    vi.mocked(getActiveUser).mockResolvedValue(null);
+    mockGetUser.mockResolvedValue(null);
 
     const result = await reportMaintenanceAction(
       buildForm({ title: 'Leaky tap', location: 'Room 101', description: 'Water drips steadily.' }),
@@ -41,7 +44,7 @@ describe('reportMaintenanceAction', () => {
   });
 
   it('inserts using the authenticated user id and ignores any spoofed resident_id', async () => {
-    vi.mocked(getActiveUser).mockResolvedValue({ id: 'resident-1' } as never);
+    mockGetUser.mockResolvedValue({ id: 'resident-1' } as never);
     const insert = vi.fn().mockResolvedValue({ error: null });
     const from = vi.fn().mockReturnValue({ insert });
     vi.mocked(createClient).mockResolvedValue({ from } as never);
@@ -67,7 +70,7 @@ describe('reportMaintenanceAction', () => {
   });
 
   it('logs the Supabase error code/message and returns a safe failure on 42501', async () => {
-    vi.mocked(getActiveUser).mockResolvedValue({ id: 'resident-1' } as never);
+    mockGetUser.mockResolvedValue({ id: 'resident-1' } as never);
     const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
     const insert = vi.fn().mockResolvedValue({
       error: { code: '42501', message: 'permission denied for table residence_maintenance' },

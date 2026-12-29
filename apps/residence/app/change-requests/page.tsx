@@ -1,5 +1,6 @@
 import { redirect } from 'next/navigation';
-import { createClient, getUserPermissions, requireActiveUser, userHasPermission } from '@campuz360/auth/server';
+import { NEXUS_LOGIN_PATH, shellUrl } from '@campuz360/auth';
+import { createClient, getUser, getUserPermissions, userHasPermission } from '@campuz360/auth/server';
 import {
   Badge,
   Button,
@@ -16,6 +17,7 @@ import {
   parseListQuery,
 } from '@campuz360/ui';
 import { ChangeRequestActions } from '../../components/ChangeRequestActions';
+import { isProfileActive } from '../../lib/active-user';
 import { changeRequestBadgeTone, parseChangeRequestFilter } from '../../lib/change-requests';
 import { loadChangeRequests } from '../../lib/change-requests-data';
 import { loadCampusInboxPreview } from '../../lib/inbox-preview';
@@ -26,7 +28,10 @@ export default async function ChangeRequestsPage({
 }: {
   searchParams: Promise<{ page?: string; pageSize?: string; status?: string }>;
 }) {
-  const user = await requireActiveUser();
+  const user = await getUser();
+  if (!user) redirect(shellUrl(NEXUS_LOGIN_PATH));
+  const isActive = await isProfileActive(user.id);
+  if (!isActive) redirect(shellUrl(NEXUS_LOGIN_PATH));
   const params = await searchParams;
   const [permissions, isAdmin, inbox] = await Promise.all([
     getUserPermissions(user.id),

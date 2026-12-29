@@ -1,12 +1,13 @@
 'use server';
 
 import { revalidatePath } from 'next/cache';
-import { createClient, getActiveUser, userHasPermission } from '@campuz360/auth/server';
+import { createClient, userHasPermission } from '@campuz360/auth/server';
 import { campusFail, campusOk } from '@campuz360/ui';
+import { getActiveResidentUser } from '../../lib/active-user';
 import { changeRequestDecisionSchema, resolveChangeRequestStatus } from '../../lib/change-requests';
 
 export async function decideRoomChangeAction(formData: FormData) {
-  const user = await getActiveUser();
+  const user = await getActiveResidentUser();
   if (!user) return campusFail('Sign in required');
 
   const isAdmin = await userHasPermission(user.id, 'residence.admin');
