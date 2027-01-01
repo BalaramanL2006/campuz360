@@ -115,7 +115,7 @@ export default async function CommunityPage({
           ) : null
         }
       />
-      <div className="mb-6 flex flex-wrap items-start justify-between gap-4 rounded-[28px] border border-line bg-white p-5">
+      <div className="mb-6 flex flex-wrap items-start justify-between gap-4 rounded-[28px] border border-line bg-card p-5">
         <RichTextView value={community.description} className="min-w-0 flex-1 text-mut" />
         <div className="flex flex-wrap items-center gap-2">
           <MembershipStatusBadge status={membership?.status} />
