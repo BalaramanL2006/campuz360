@@ -16,6 +16,7 @@ import {
   LandingHero,
   ModuleChrome,
   ListViewBar,
+  Select,
   buildQueryHref,
   listRange,
   listTotalPages,
@@ -71,12 +72,13 @@ export default async function ResidenceHome({
     { data: myAlloc },
     { data: profiles },
     { data: announcements, count: alertCount },
+    { data: activeRoomTypes },
     myChangeRequests,
   ] = await Promise.all([
     getUserPermissions(user.id),
     supabase
       .from('residence_buildings')
-      .select('*, residence_rooms(*, residence_allocations(*))', { count: 'exact' })
+      .select('*, residence_rooms(*, residence_room_types(name), residence_allocations(*))', { count: 'exact' })
       .order(buildingSort, { ascending: buildingDir === 'asc' })
       .range(from, to),
     supabase
@@ -91,6 +93,11 @@ export default async function ResidenceHome({
       .select('*', { count: 'exact' })
       .order(alertSort, { ascending: alertDir === 'asc' })
       .range(alertRange.from, alertRange.to),
+    supabase
+      .from('residence_room_types')
+      .select('id, name')
+      .eq('is_active', true)
+      .order('name'),
     loadChangeRequests(supabase, {
       userId: user.id,
       isAdmin: false,
@@ -241,7 +248,13 @@ export default async function ResidenceHome({
                   error={{ title: 'Could not add building', description: 'Please try again in a moment.' }}
                 >
                   <Input name="name" aria-label="New building name" placeholder="Building name" required />
-                  <Input name="rooms" type="number" aria-label="New building room count" placeholder="Room count" defaultValue={10} />
+                  <Input name="rooms" type="number" min={0} max={500} aria-label="New building room count" placeholder="Room count" defaultValue={0} />
+                  <Select name="roomTypeId" aria-label="Room type for new building rooms" className="w-full">
+                    <option value="">Room type (required if rooms &gt; 0)</option>
+                    {(activeRoomTypes ?? []).map((type) => (
+                      <option key={type.id} value={type.id}>{type.name}</option>
+                    ))}
+                  </Select>
                   <DialogFormFooter
                     className="flex-col-reverse items-stretch sm:flex-row sm:items-center"
                     primary={<Button type="submit" className="w-full sm:w-auto">Add building</Button>}
@@ -320,9 +333,14 @@ export default async function ResidenceHome({
       ) : null}
       {isAdmin ? (
         <>
-          <div className="mb-3">
-            <h2 className="text-xl font-extrabold tracking-tight">Buildings</h2>
-            <p className="mt-1 text-sm text-mut">Use cards view for room inventory tools.</p>
+          <div className="mb-3 flex flex-wrap items-end justify-between gap-3">
+            <div>
+              <h2 className="text-xl font-extrabold tracking-tight">Buildings</h2>
+              <p className="mt-1 text-sm text-mut">Use cards view for room inventory tools.</p>
+            </div>
+            <Button asChild size="sm" variant="outline">
+              <a href="/residence/facilities">Manage room types &amp; rooms</a>
+            </Button>
           </div>
           <ListToolbar
             action="/residence"

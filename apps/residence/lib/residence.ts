@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import { maintenanceRequestSchema } from '@campuz360/contracts';
 
 export const ALLOWED_ROOM_STATUSES = ['available', 'maintenance', 'occupied'] as const;
@@ -30,7 +31,7 @@ export function checkRoomAvailability(
     return { ok: false, title: 'Room unavailable', description: 'This room is under maintenance.' };
   }
   const occupied = countActiveAllocations(room.residence_allocations);
-  if (occupied >= (room.capacity ?? 0)) {
+  if (room.capacity !== null && room.capacity !== undefined && occupied >= room.capacity) {
     return { ok: false, title: 'Room full', description: 'This room has no remaining capacity.' };
   }
   return { ok: true };
@@ -38,7 +39,7 @@ export function checkRoomAvailability(
 
 export function validateBuildingInput(
   formData: FormData,
-): { ok: true; name: string; rooms: number } | { ok: false; error: string } {
+): { ok: true; name: string; rooms: number; roomTypeId: string | null } | { ok: false; error: string } {
   const name = String(formData.get('name') ?? '').trim();
   if (!name) return { ok: false, error: 'Enter a building name.' };
   const rawRooms = String(formData.get('rooms') ?? '').trim();
@@ -46,7 +47,11 @@ export function validateBuildingInput(
   if (!Number.isInteger(rooms) || rooms < 0 || rooms > 500) {
     return { ok: false, error: 'Enter a whole number of rooms between 0 and 500.' };
   }
-  return { ok: true, name, rooms };
+  const rawTypeId = String(formData.get('roomTypeId') ?? '').trim();
+  if (rooms > 0 && !z.string().uuid().safeParse(rawTypeId).success) {
+    return { ok: false, error: 'Select an active room type when creating rooms.' };
+  }
+  return { ok: true, name, rooms, roomTypeId: rooms > 0 ? rawTypeId : null };
 }
 
 export function validateMaintenanceInput(
