@@ -11,6 +11,9 @@ const mocks = vi.hoisted(() => ({
   getUserPermissions: vi.fn(),
   userHasPermission: vi.fn(),
   createClient: vi.fn(),
+  requireAdminCapability: vi.fn(),
+  getUserAdminCapabilities: vi.fn(),
+  recordAdminSecurityRead: vi.fn(),
   revalidatePath: vi.fn(),
   redirect: vi.fn((url: string) => {
     throw new RedirectSignal(url);
@@ -22,6 +25,11 @@ vi.mock('@campuz360/auth/server', () => ({
   getUserPermissions: mocks.getUserPermissions,
   userHasPermission: mocks.userHasPermission,
   createClient: mocks.createClient,
+}));
+vi.mock('./admin-grants-server', () => ({
+  requireAdminCapability: mocks.requireAdminCapability,
+  getUserAdminCapabilities: mocks.getUserAdminCapabilities,
+  recordAdminSecurityRead: mocks.recordAdminSecurityRead,
 }));
 vi.mock('next/cache', () => ({ revalidatePath: mocks.revalidatePath }));
 vi.mock('next/navigation', () => ({ redirect: mocks.redirect }));
@@ -70,6 +78,7 @@ import RolesPage from '../app/admin/roles/page';
 
 function createSupabaseStub() {
   return {
+    rpc: () => Promise.resolve({ data: [], error: null }),
     from: (table: string) => {
       if (table === 'roles') {
         return {
@@ -160,16 +169,31 @@ const expectPageRedirect = (promise: Promise<unknown>, expectedUrl: string) =>
   expectRedirect(promise.then(() => undefined), expectedUrl);
 
 describe('Nexus authentication and admin authorization guards', () => {
+  const supabaseStub = createSupabaseStub();
+  const grantCaps = (caps: string[]) => {
+    mocks.getUserAdminCapabilities.mockResolvedValue(caps);
+    mocks.requireAdminCapability.mockImplementation(async (required: string | string[]) => {
+      const list = Array.isArray(required) ? required : [required];
+      if (list.some((cap) => caps.includes(cap))) {
+        return { ok: true, user: { id: TEST_IDS.admin }, supabase: supabaseStub, capabilities: caps };
+      }
+      return { ok: false, status: 403, error: 'Insufficient administrator capability.' };
+    });
+  };
+
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.getUser.mockResolvedValue({ id: TEST_IDS.user, email: 'test-user@example.invalid' });
     mocks.getUserPermissions.mockResolvedValue([] as Permission[]);
     mocks.userHasPermission.mockResolvedValue(false);
-    mocks.createClient.mockResolvedValue(createSupabaseStub());
+    mocks.createClient.mockResolvedValue(supabaseStub);
+    mocks.recordAdminSecurityRead.mockResolvedValue(undefined);
+    grantCaps([]);
   });
 
   it('redirects signed-out users to /login from /nexus and all admin pages', async () => {
     mocks.getUser.mockResolvedValue(null);
+    mocks.requireAdminCapability.mockResolvedValue({ ok: false, status: 401, error: 'Auth required' });
     await expectPageRedirect(NexusHome({ searchParams: Promise.resolve({}) }), '/login');
     await expectPageRedirect(RolesPage({ searchParams: Promise.resolve({}) }), '/login');
     await expectPageRedirect(OrgsPage({ searchParams: Promise.resolve({}) }), '/login');
@@ -177,8 +201,17 @@ describe('Nexus authentication and admin authorization guards', () => {
     expect(mocks.createClient).not.toHaveBeenCalled();
   });
 
-  it('blocks non-admin users from roles, orgs, and audit pages', async () => {
-    mocks.userHasPermission.mockResolvedValue(false);
+  it('blocks legacy nexus.admin/nexus.audit users without admin_permission_grants', async () => {
+    mocks.getUserPermissions.mockResolvedValue(['nexus.access', 'nexus.admin', 'nexus.audit']);
+    mocks.userHasPermission.mockResolvedValue(true);
+    grantCaps([]);
+
+    const homeHrefs = collectHrefs(await NexusHome({ searchParams: Promise.resolve({}) }));
+    expect(homeHrefs).not.toContain('/nexus/admin/roles');
+    expect(homeHrefs).not.toContain('/nexus/admin/orgs');
+    expect(homeHrefs).not.toContain('/nexus/admin/administrators');
+    expect(homeHrefs).not.toContain('/nexus/admin/audit');
+    mocks.createClient.mockClear();
     await expectPageRedirect(RolesPage({ searchParams: Promise.resolve({}) }), '/');
     await expectPageRedirect(OrgsPage({ searchParams: Promise.resolve({}) }), '/');
     await expectPageRedirect(AuditPage({ searchParams: Promise.resolve({}) }), '/');
@@ -187,10 +220,12 @@ describe('Nexus authentication and admin authorization guards', () => {
 
   it('exposes no module links or admin nav when a suspended user has empty permissions', async () => {
     mocks.getUserPermissions.mockResolvedValue([]);
+    grantCaps([]);
     const tree = await NexusHome({ searchParams: Promise.resolve({}) });
     const hrefs = collectHrefs(tree);
     expect(hrefs).not.toContain('/nexus/admin/roles');
     expect(hrefs).not.toContain('/nexus/admin/orgs');
+    expect(hrefs).not.toContain('/nexus/admin/administrators');
     expect(hrefs).not.toContain('/nexus/admin/audit');
     for (const mod of MODULES) {
       if (mod.path === '/nexus') continue;
@@ -198,28 +233,43 @@ describe('Nexus authentication and admin authorization guards', () => {
     }
   });
 
-  it('shows admin nav and allows nexus.admin users to render roles, orgs, and audit pages', async () => {
+  it('shows admin nav and allows full capability holders to open pages with read auditing', async () => {
     mocks.getUser.mockResolvedValue({ id: TEST_IDS.admin, email: 'test-admin@example.invalid' });
-    mocks.getUserPermissions.mockResolvedValue(['nexus.access', 'nexus.admin', 'nexus.audit']);
-    mocks.userHasPermission.mockImplementation(
-      async (_userId: string, permission: Permission) => permission === 'nexus.admin' || permission === 'nexus.audit',
-    );
+    mocks.getUserPermissions.mockResolvedValue(['nexus.access']);
+    grantCaps(['manage_admins', 'manage_users', 'assign_roles', 'manage_organisation', 'view_security_audit']);
 
     const homeHrefs = collectHrefs(await NexusHome({ searchParams: Promise.resolve({}) }));
     expect(homeHrefs).toEqual(
-      expect.arrayContaining(['/nexus/admin/roles', '/nexus/admin/orgs', '/nexus/admin/audit']),
+      expect.arrayContaining([
+        '/nexus/admin/roles',
+        '/nexus/admin/orgs',
+        '/nexus/admin/administrators',
+        '/nexus/admin/audit',
+      ]),
     );
     expect(isValidElement(await RolesPage({ searchParams: Promise.resolve({}) }))).toBe(true);
     expect(isValidElement(await OrgsPage({ searchParams: Promise.resolve({}) }))).toBe(true);
     expect(isValidElement(await AuditPage({ searchParams: Promise.resolve({}) }))).toBe(true);
+    expect(mocks.recordAdminSecurityRead).toHaveBeenCalledWith(supabaseStub, 'page.admin.roles', expect.any(Object));
+    expect(mocks.recordAdminSecurityRead).toHaveBeenCalledWith(supabaseStub, 'page.admin.audit', expect.any(Object));
   });
 
-  it('allows nexus.audit-only users to open the audit page but not roles or orgs', async () => {
-    mocks.userHasPermission.mockImplementation(
-      async (_userId: string, permission: Permission) => permission === 'nexus.audit',
-    );
+  it('enforces granular isolation and immediate revocation across roles, orgs, and audit', async () => {
+    grantCaps(['view_security_audit']);
     await expectPageRedirect(RolesPage({ searchParams: Promise.resolve({}) }), '/');
     await expectPageRedirect(OrgsPage({ searchParams: Promise.resolve({}) }), '/');
     expect(isValidElement(await AuditPage({ searchParams: Promise.resolve({}) }))).toBe(true);
+
+    grantCaps(['assign_roles']);
+    expect(isValidElement(await RolesPage({ searchParams: Promise.resolve({}) }))).toBe(true);
+    await expectPageRedirect(OrgsPage({ searchParams: Promise.resolve({}) }), '/');
+    await expectPageRedirect(AuditPage({ searchParams: Promise.resolve({}) }), '/');
+
+    grantCaps(['manage_organisation']);
+    expect(isValidElement(await OrgsPage({ searchParams: Promise.resolve({}) }))).toBe(true);
+    await expectPageRedirect(RolesPage({ searchParams: Promise.resolve({}) }), '/');
+
+    grantCaps([]);
+    await expectPageRedirect(OrgsPage({ searchParams: Promise.resolve({}) }), '/');
   });
 });

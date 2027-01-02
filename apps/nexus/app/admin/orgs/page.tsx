@@ -1,5 +1,6 @@
 import { redirect } from 'next/navigation';
-import { createClient, getUser, getUserPermissions, userHasPermission } from '@campuz360/auth/server';
+import { getUserPermissions } from '@campuz360/auth/server';
+import { requireAdminCapability } from '@/lib/admin-grants-server';
 import { loadCampusInboxPreview } from '@/lib/inbox-preview';
 import { nexusNav } from '@/lib/nav';
 import { Button, CampusFlashToasts, Card, DialogFormFooter, FormModal, Input, Label, ListPagination, ListToolbar, ModuleChrome, PageIntro, Select, listRange, parseListQuery } from '@campuz360/ui';
@@ -13,9 +14,9 @@ interface OrgsPageProps {
 }
 
 export default async function OrgsPage({ searchParams }: OrgsPageProps) {
-  const user = await getUser();
-  if (!user) redirect('/login');
-  if (!(await userHasPermission(user.id, 'nexus.admin'))) redirect('/');
+  const auth = await requireAdminCapability('manage_organisation');
+  if (!auth.ok) redirect(auth.status === 401 ? '/login' : '/');
+  const { user } = auth;
   const permissions = await getUserPermissions(user.id);
 
   const params = (await searchParams) ?? {};
@@ -24,15 +25,14 @@ export default async function OrgsPage({ searchParams }: OrgsPageProps) {
   const errorMessage = getOrgErrorMessage(error);
   const successMessage = getOrgSuccessMessage(success);
 
-  const supabase = await createClient();
   const [{ data: orgRows }, { data: profileRows }] = await Promise.all([
-    supabase
+    auth.supabase
       .from('org_units')
       .select(
         'id, name, parent_id, created_at, org_memberships(id, user_id, created_at, profiles(id, display_name, email))',
       )
       .order('name'),
-    supabase.from('profiles').select('id, display_name, email').order('display_name').limit(100),
+    auth.supabase.from('profiles').select('id, display_name, email').order('display_name').limit(100),
   ]);
 
   const orgs = (orgRows ?? []) as OrgUnitRecord[];
@@ -51,7 +51,7 @@ export default async function OrgsPage({ searchParams }: OrgsPageProps) {
       color="#00b3ee"
       homeHref="/nexus"
       currentPath="/nexus/admin/orgs"
-      nav={nexusNav(permissions)}
+      nav={nexusNav(permissions, false, false, auth.capabilities)}
       permissions={permissions}
       {...inbox}
     >

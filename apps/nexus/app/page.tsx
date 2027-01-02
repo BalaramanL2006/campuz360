@@ -18,6 +18,7 @@ import {
   parseSortDir,
 } from '@campuz360/ui';
 import { redirect } from 'next/navigation';
+import { getUserAdminCapabilities } from '@/lib/admin-grants-server';
 import { signOutAction } from './actions';
 import { ModuleNameCell } from './ModuleNameCell';
 import { hasActiveHodDepartment } from '../lib/classes-queries';
@@ -41,8 +42,9 @@ export default async function NexusHome({
   const listParams = { view, sort, dir };
 
   const supabase = await createClient();
-  const [permissions, { count: userCount }] = await Promise.all([
+  const [permissions, adminCapabilities, { count: userCount }] = await Promise.all([
     getUserPermissions(user.id),
+    getUserAdminCapabilities(user.id),
     supabase.from('profiles').select('*', { count: 'exact', head: true }).eq('is_active', true),
   ]);
 
@@ -52,7 +54,7 @@ export default async function NexusHome({
     permissionKeys.includes('nexus.access') && !permissionKeys.includes('organisation.manage')
       ? await hasActiveHodDepartment(user.id)
       : false;
-  const isAdmin = permissions.includes('nexus.admin');
+  const isAdmin = adminCapabilities.length > 0;
   const sortKey = sort as (typeof MODULE_SORTS)[number];
   const accessible = MODULES.filter((module) => permissions.includes(module.permission)).sort((left, right) =>
     compareSortValues(left[sortKey], right[sortKey], dir),
@@ -72,7 +74,7 @@ export default async function NexusHome({
       color="#00b3ee"
       homeHref="/nexus"
       currentPath="/nexus"
-      nav={nexusNav(permissions, false, canShowHodClasses)}
+      nav={nexusNav(permissions, false, canShowHodClasses, adminCapabilities)}
       permissions={permissions}
       {...inbox}
     >

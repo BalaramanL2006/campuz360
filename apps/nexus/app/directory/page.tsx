@@ -1,5 +1,6 @@
 import { redirect } from 'next/navigation';
 import { createClient, getUser, getUserPermissions } from '@campuz360/auth/server';
+import { getUserAdminCapabilities } from '@/lib/admin-grants-server';
 import {
   Badge,
   ConfirmDelete,
@@ -44,14 +45,20 @@ export default async function DirectoryPage({
   const user = await getUser();
   if (!user) redirect('/login');
 
-  const permissions = await getUserPermissions(user.id);
-  const isAdmin = permissions.includes('nexus.admin');
-  const { query, status, sort, dir } = parseDirectoryParams(await searchParams, isAdmin);
+  const [permissions, adminCapabilities] = await Promise.all([
+    getUserPermissions(user.id),
+    getUserAdminCapabilities(user.id),
+  ]);
+  const canManageUsers = adminCapabilities.includes('manage_users');
+  const canManageAdmins = adminCapabilities.includes('manage_admins');
+  const canAssignRoles = adminCapabilities.includes('assign_roles') || canManageAdmins;
+  const hasActions = canManageUsers || canAssignRoles;
+  const { query, status, sort, dir } = parseDirectoryParams(await searchParams, canManageUsers);
   const supabase = await createClient();
 
   let profileQuery = supabase
     .from('profiles')
-    .select(getDirectorySelectColumns(isAdmin), { count: 'exact' })
+    .select(getDirectorySelectColumns(canManageUsers), { count: 'exact' })
     .order(sort, { ascending: dir === 'asc' })
     .order('id', { ascending: true });
 
@@ -59,7 +66,7 @@ export default async function DirectoryPage({
   if (status === 'suspended') profileQuery = profileQuery.eq('is_active', false);
 
   if (query) {
-    const adminFilter = isAdmin ? buildAdminSearchFilter(query) : null;
+    const adminFilter = canManageUsers ? buildAdminSearchFilter(query) : null;
     if (adminFilter) {
       profileQuery = profileQuery.or(adminFilter);
     } else {
@@ -69,20 +76,19 @@ export default async function DirectoryPage({
 
   const { data: rawProfiles, count, error } = await profileQuery.returns<DirectoryProfile[]>();
   const totalCount = count ?? rawProfiles?.length ?? 0;
-  const profiles = sanitizeDirectoryRows(rawProfiles ?? [], isAdmin);
-
+  const profiles = sanitizeDirectoryRows(rawProfiles ?? [], canManageUsers);
   let roles: { id: string; key: string; name: string }[] = [];
   let assignmentsByUser = new Map<string, FormattedRoleAssignment[]>();
   let rolesError: unknown = null;
   let assignmentsError: unknown = null;
 
-  if (isAdmin && !error) {
+  if (canAssignRoles && !error) {
     const { data: roleRows, error: roleErr } = await supabase
       .from('roles')
       .select('id, key, name')
       .order('name');
     rolesError = roleErr;
-    roles = roleRows ?? [];
+    roles = (roleRows ?? []).filter((role) => canManageAdmins || role.key !== 'platform_admin');
     const profileIds = profiles.map((p) => p.id);
     if (!rolesError && profileIds.length > 0) {
       const { data: assignmentRows, error: assignmentErr } = await supabase
@@ -109,7 +115,7 @@ export default async function DirectoryPage({
       sortHref: sortHref('display_name'),
       sortDirection: sort === 'display_name' ? dir : false,
     },
-    ...(isAdmin
+    ...(canManageUsers
       ? [
           {
             id: 'email',
@@ -118,9 +124,9 @@ export default async function DirectoryPage({
             sortHref: sortHref('email'),
             sortDirection: sort === 'email' ? dir : (false as const),
           },
-          { id: 'roles', header: 'Roles' },
         ]
       : []),
+    ...(canAssignRoles ? [{ id: 'roles', header: 'Roles' }] : []),
     {
       id: 'status',
       header: 'Status',
@@ -128,13 +134,13 @@ export default async function DirectoryPage({
       sortHref: sortHref('is_active'),
       sortDirection: sort === 'is_active' ? dir : false,
     },
-    ...(isAdmin ? [{ id: 'actions', header: 'Actions' }] : []),
+    ...(hasActions ? [{ id: 'actions', header: 'Actions' }] : []),
   ];
 
   return (
-    <ModuleChrome title="Nexus" moduleId="nexus" color="#00b3ee" homeHref="/nexus" currentPath="/nexus/directory" nav={nexusNav(permissions)} permissions={permissions} {...inbox}>
+    <ModuleChrome title="Nexus" moduleId="nexus" color="#00b3ee" homeHref="/nexus" currentPath="/nexus/directory" nav={nexusNav(permissions, false, false, adminCapabilities)} permissions={permissions} {...inbox}>
       <PageIntro kicker="Nexus" title="User directory" description="Find campus members, review account status, and manage access." />
-      <DirectoryFilters query={query} isAdmin={isAdmin} status={status} sort={sort} dir={dir} />
+      <DirectoryFilters query={query} isAdmin={canManageUsers} status={status} sort={sort} dir={dir} />
       <p className="mb-3 text-sm font-semibold text-ink">
         {totalCount} {totalCount === 1 ? 'user' : 'users'}
       </p>
@@ -154,14 +160,14 @@ export default async function DirectoryPage({
           caption="Campus users"
           columns={columns}
           rows={profiles.map((profile) => {
-            const userAssignments = isAdmin ? (assignmentsByUser.get(profile.id) ?? []) : [];
+            const userAssignments = canAssignRoles ? (assignmentsByUser.get(profile.id) ?? []) : [];
             const isSelfRevoke = profile.id === user.id;
             return {
               id: profile.id,
               cells: {
                 name: <DirectoryNameCell name={profile.display_name} />,
                 email: profile.email ?? 'No email',
-                roles: isAdmin ? (
+                roles: canAssignRoles ? (
                   <div className="flex flex-wrap items-center gap-1.5">
                     {userAssignments.length > 0 ? (
                       userAssignments.map((assignment: FormattedRoleAssignment) => (
@@ -199,8 +205,14 @@ export default async function DirectoryPage({
                   </div>
                 ) : null,
                 status: !profile.is_active ? <Badge tone="warn">Suspended</Badge> : <Badge tone="success">Active</Badge>,
-                actions: isAdmin ? (
-                  <DirectoryRowActions profile={profile} currentUserId={user.id} roles={roles} />
+                actions: hasActions ? (
+                  <DirectoryRowActions
+                    profile={profile}
+                    currentUserId={user.id}
+                    roles={roles}
+                    canManageUsers={canManageUsers}
+                    canAssignRoles={canAssignRoles}
+                  />
                 ) : null,
               },
               sortValues: {

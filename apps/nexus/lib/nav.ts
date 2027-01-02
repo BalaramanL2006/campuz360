@@ -13,9 +13,12 @@ export function nexusNav(
   permissions: string[],
   canManageOrganisation = false,
   hasActiveHodDepartment = false,
+  adminCapabilities: string[] = [],
 ): ModuleNavItem[] {
-  const isAdmin = permissions.includes('nexus.admin');
-  const canAudit = isAdmin || permissions.includes('nexus.audit');
+  const canManageAdmins = adminCapabilities.includes('manage_admins');
+  const canViewRoles = canManageAdmins || adminCapabilities.includes('assign_roles');
+  const canManageOrgAdmin = adminCapabilities.includes('manage_organisation');
+  const canAudit = canManageAdmins || adminCapabilities.includes('view_security_audit');
   const canManageOrg = canManageOrganisation || permissions.includes('organisation.manage');
   const canManageClasses = canManageOrg || hasActiveHodDepartment;
 
@@ -33,12 +36,9 @@ export function nexusNav(
           { href: '/nexus/organisation/students', label: 'Students' },
         ]
       : []),
-    ...(isAdmin
-      ? [
-          { href: '/nexus/admin/roles', label: 'Roles' },
-          { href: '/nexus/admin/orgs', label: 'Orgs' },
-        ]
-      : []),
+    ...(canViewRoles ? [{ href: '/nexus/admin/roles', label: 'Roles' }] : []),
+    ...(canManageOrgAdmin ? [{ href: '/nexus/admin/orgs', label: 'Orgs' }] : []),
+    ...(canManageAdmins ? [{ href: '/nexus/admin/administrators', label: 'Administrators' }] : []),
     ...(canAudit ? [{ href: '/nexus/admin/audit', label: 'Audit' }] : []),
   ];
 }

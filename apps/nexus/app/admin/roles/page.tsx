@@ -1,7 +1,8 @@
 import { redirect } from 'next/navigation';
-import { createClient, getUser, getUserPermissions, userHasPermission } from '@campuz360/auth/server';
+import { getUserPermissions } from '@campuz360/auth/server';
 import { Badge, EmptyState, ItemCard, ListPagination, ListToolbar, ModuleChrome, PageIntro } from '@campuz360/ui';
 import { listRange, listTotalPages, parseListQuery } from '@campuz360/ui';
+import { recordAdminSecurityRead, requireAdminCapability } from '@/lib/admin-grants-server';
 import { loadCampusInboxPreview } from '@/lib/inbox-preview';
 import { nexusNav } from '@/lib/nav';
 
@@ -22,14 +23,13 @@ export default async function RolesPage({
 }: {
   searchParams?: Promise<{ page?: string; pageSize?: string }>;
 }) {
-  const user = await getUser();
-  if (!user) redirect('/login');
-  if (!(await userHasPermission(user.id, 'nexus.admin'))) redirect('/');
+  const auth = await requireAdminCapability(['assign_roles', 'manage_admins']);
+  if (!auth.ok) redirect(auth.status === 401 ? '/login' : '/');
+  const { user } = auth;
+  const permissions = await getUserPermissions(user.id);
   const { page, pageSize } = parseListQuery((await searchParams) ?? {});
   const { from, to } = listRange(page, pageSize);
-  const permissions = await getUserPermissions(user.id);
-  const supabase = await createClient();
-  const { data, count } = await supabase
+  const { data, count } = await auth.supabase
     .from('roles')
     .select('id, key, name, description, role_permissions(permissions(key))', { count: 'exact' })
     .order('name')
@@ -38,10 +38,11 @@ export default async function RolesPage({
   const totalCount = count ?? 0;
   const totalPages = listTotalPages(totalCount, pageSize);
   if (totalCount > 0 && page > totalPages) redirect(`/admin/roles?pageSize=${pageSize}&page=${totalPages}`);
+  await recordAdminSecurityRead(auth.supabase, 'page.admin.roles', { roleCount: roles.length });
   const inbox = await loadCampusInboxPreview(user.id);
 
   return (
-    <ModuleChrome title="Nexus" moduleId="nexus" color="#00b3ee" homeHref="/nexus" currentPath="/nexus/admin/roles" nav={nexusNav(permissions)} permissions={permissions} {...inbox}>
+    <ModuleChrome title="Nexus" moduleId="nexus" color="#00b3ee" homeHref="/nexus" currentPath="/nexus/admin/roles" nav={nexusNav(permissions, false, false, auth.capabilities)} permissions={permissions} {...inbox}>
       <PageIntro kicker="Nexus" title="Roles & permissions" description="Review each campus role and the permission keys attached to it." />
       <ListToolbar action="/nexus/admin/roles" pageSize={pageSize} totalCount={totalCount} noun="roles" />
       {!roles.length ? (
